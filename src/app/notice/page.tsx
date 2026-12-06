@@ -1,9 +1,11 @@
 ﻿import Link from "next/link";
 import { Suspense } from "react";
+import { connection } from "next/server";
 import { auth } from "@/auth";
 import { getNotices } from "@/lib/notices";
 
 async function NoticeList() {
+  await connection();
   const notices = await getNotices();
   const session = await auth();
   const isAdmin = Boolean(session?.user.id && session.user.role === "admin");
@@ -21,7 +23,11 @@ async function NoticeList() {
           >
             새 글 작성
           </Link>
-        ) : null}
+        ) : (
+          <p className="text-xs font-medium text-[#8a9387]">
+            공지 작성은 관리자 계정으로 로그인해야 합니다.
+          </p>
+        )}
       </div>
 
       {notices.length === 0 ? (
@@ -112,6 +118,31 @@ function NoticeListFallback() {
   );
 }
 
+async function NoticeHeaderAccountLink() {
+  await connection();
+  const session = await auth();
+  const isLoggedIn = Boolean(session?.user.id);
+  const href = isLoggedIn
+    ? session?.user.role === "admin"
+      ? "/adminpage"
+      : "/mypage"
+    : "/login?callbackUrl=%2Fnotice";
+  const label = isLoggedIn
+    ? session?.user.role === "admin"
+      ? "관리자 페이지"
+      : "마이페이지"
+    : "로그인";
+
+  return (
+    <Link
+      className="inline-flex h-9 items-center rounded-lg border border-[#dce6da] px-3.5 text-xs font-bold text-[#3c7653] transition hover:bg-[#f0f5ee]"
+      href={href}
+    >
+      {label}
+    </Link>
+  );
+}
+
 export default function NoticePage() {
   return (
     <main className="min-h-screen bg-[#f8f9f6] text-[#263229]">
@@ -134,12 +165,13 @@ export default function NoticePage() {
             >
               동네마켓
             </Link>
-            <Link
-              className="inline-flex h-9 items-center rounded-lg border border-[#dce6da] px-3.5 text-xs font-bold text-[#3c7653] transition hover:bg-[#f0f5ee]"
-              href="/login"
+            <Suspense
+              fallback={
+                <span className="h-9 w-20 animate-pulse rounded-lg bg-[#edf1eb]" />
+              }
             >
-              로그인
-            </Link>
+              <NoticeHeaderAccountLink />
+            </Suspense>
           </div>
         </div>
       </header>
