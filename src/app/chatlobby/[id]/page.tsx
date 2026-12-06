@@ -33,6 +33,7 @@ async function AuthenticatedChatConversation({ params }: PageProps) {
 
   return (
     <ChatConversationClient
+      key={id}
       roomId={id}
       userId={session.user.id}
       userName={session.user.name?.trim() || "reown 이웃"}

@@ -2,39 +2,21 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-
-type ChatCategory = "거래" | "동네" | "문의";
-
-type ChatRoom = {
-  id: string;
-  peerName: string;
-  subject: string;
-  category: ChatCategory;
-  productId: string | null;
-  productTitle: string | null;
-  tradeConfirmations: number;
-  tradeConfirmedByMe: boolean;
-  tradeCompletedAt: string | null;
-  reviewedByMe: boolean;
-  lastMessage: string;
-  time: string;
-  unreadCount: number;
-};
-
-type ChatMessage = {
-  id: string;
-  senderId: string;
-  senderName: string;
-  content: string;
-  time: string;
-};
+import { useMemo, useState, type FormEvent } from "react";
+import type { ChatCategory, ChatRoomSummary as ChatRoom } from "@/lib/chat-db";
+import {
+  CHAT_MAX_CHARACTERS,
+  isChatText,
+  limitChatDraft,
+} from "@/lib/chat-input";
+import {
+  appendChatMessage,
+  getErrorMessage,
+  postChatMessage,
+  useChatFeed,
+} from "@/lib/use-chat-feed";
 
 const categories: ChatCategory[] = ["거래", "동네", "문의"];
-
-function getErrorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
-}
 
 export default function ChatLobbyClient({
   userId,
@@ -44,13 +26,19 @@ export default function ChatLobbyClient({
   userName: string;
 }) {
   const router = useRouter();
-  const [rooms, setRooms] = useState<ChatRoom[]>([]);
-  const [roomsLoading, setRoomsLoading] = useState(true);
-  const [roomsError, setRoomsError] = useState("");
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [messagesLoading, setMessagesLoading] = useState(false);
-  const [messagesError, setMessagesError] = useState("");
+  const {
+    rooms,
+    setRooms,
+    roomsLoading,
+    roomsError,
+    messages,
+    setMessages,
+    messagesLoading,
+    setMessagesLoading,
+    messagesError,
+    setMessagesError,
+  } = useChatFeed(activeRoomId);
   const [search, setSearch] = useState("");
   const [draftMessage, setDraftMessage] = useState("");
   const [showNewRoomForm, setShowNewRoomForm] = useState(false);
@@ -63,6 +51,12 @@ export default function ChatLobbyClient({
   const [confirmingTrade, setConfirmingTrade] = useState(false);
   const [tradeError, setTradeError] = useState("");
   const [tradeNotice, setTradeNotice] = useState("");
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewText, setReviewText] = useState("");
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const [reviewNotice, setReviewNotice] = useState("");
+  const temperatureChange = [0, -1, -0.5, 0, 0.5, 1][reviewRating];
 
   const totalUnread = rooms.reduce((sum, room) => sum + room.unreadCount, 0);
   const activeRoom = rooms.find((room) => room.id === activeRoomId);
@@ -76,102 +70,6 @@ export default function ChatLobbyClient({
           .includes(keyword),
     );
   }, [rooms, search]);
-
-  useEffect(() => {
-    let active = true;
-
-    async function loadRooms() {
-      try {
-        const response = await fetch("/api/chat", { cache: "no-store" });
-        const data = (await response.json()) as {
-          error?: string;
-          rooms?: ChatRoom[];
-        };
-        if (!response.ok) {
-          throw new Error(data.error ?? "채팅 목록을 불러오지 못했어요.");
-        }
-
-        if (active) {
-          setRooms(Array.isArray(data.rooms) ? data.rooms : []);
-          setRoomsError("");
-        }
-      } catch (error) {
-        if (active) {
-          setRoomsError(
-            getErrorMessage(error, "채팅 목록을 불러오지 못했어요."),
-          );
-        }
-      } finally {
-        if (active) {
-          setRoomsLoading(false);
-        }
-      }
-    }
-
-    void loadRooms();
-    const intervalId = window.setInterval(() => void loadRooms(), 10000);
-
-    return () => {
-      active = false;
-      window.clearInterval(intervalId);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!activeRoomId) {
-      return;
-    }
-
-    const roomId = activeRoomId;
-    let active = true;
-
-    async function loadMessages() {
-      try {
-        const response = await fetch(
-          `/api/chat/${encodeURIComponent(roomId)}/messages`,
-          { cache: "no-store" },
-        );
-        const data = (await response.json()) as {
-          error?: string;
-          messages?: ChatMessage[];
-          room?: ChatRoom;
-        };
-        if (!response.ok) {
-          throw new Error(data.error ?? "대화 내용을 불러오지 못했어요.");
-        }
-
-        if (active) {
-          setMessages(Array.isArray(data.messages) ? data.messages : []);
-          setMessagesError("");
-          setRooms((current) =>
-            current.map((room) =>
-              room.id === roomId
-                ? { ...room, ...data.room, unreadCount: 0 }
-                : room,
-            ),
-          );
-        }
-      } catch (error) {
-        if (active) {
-          setMessagesError(
-            getErrorMessage(error, "대화 내용을 불러오지 못했어요."),
-          );
-        }
-      } finally {
-        if (active) {
-          setMessagesLoading(false);
-        }
-      }
-    }
-
-    void loadMessages();
-    const intervalId = window.setInterval(() => void loadMessages(), 5000);
-
-    return () => {
-      active = false;
-      window.clearInterval(intervalId);
-    };
-  }, [activeRoomId]);
 
   async function handleCreateRoom(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -202,7 +100,7 @@ export default function ChatLobbyClient({
 
   async function handleSendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!activeRoomId || !draftMessage.trim()) {
+    if (!activeRoomId || sendingMessage || !isChatText(draftMessage)) {
       return;
     }
 
@@ -210,24 +108,8 @@ export default function ChatLobbyClient({
     setMessagesError("");
 
     try {
-      const response = await fetch(
-        `/api/chat/${encodeURIComponent(activeRoomId)}/messages`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content: draftMessage }),
-        },
-      );
-      const data = (await response.json()) as {
-        error?: string;
-        message?: ChatMessage;
-      };
-      if (!response.ok || !data.message) {
-        throw new Error(data.error ?? "메시지를 보내지 못했어요.");
-      }
-
-      const message = data.message;
-      setMessages((current) => [...current, message]);
+      const message = await postChatMessage(activeRoomId, draftMessage);
+      setMessages((current) => appendChatMessage(current, message));
       setRooms((current) =>
         current.map((room) =>
           room.id === activeRoomId
@@ -278,11 +160,46 @@ export default function ChatLobbyClient({
           : "거래 완료를 확인했어요. 상대방의 확인을 기다립니다.",
       );
     } catch (error) {
-      setTradeError(
-        getErrorMessage(error, "거래 완료를 확인하지 못했어요."),
-      );
+      setTradeError(getErrorMessage(error, "거래 완료를 확인하지 못했어요."));
     } finally {
       setConfirmingTrade(false);
+    }
+  }
+
+  async function handleSubmitReview(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!activeRoomId) {
+      return;
+    }
+
+    setSubmittingReview(true);
+    setReviewError("");
+    setReviewNotice("");
+    try {
+      const response = await fetch(
+        `/api/chat/${encodeURIComponent(activeRoomId)}/review`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rating: reviewRating, text: reviewText }),
+        },
+      );
+      const data = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "후기를 등록하지 못했어요.");
+      }
+
+      setRooms((current) =>
+        current.map((room) =>
+          room.id === activeRoomId ? { ...room, reviewedByMe: true } : room,
+        ),
+      );
+      setReviewText("");
+      setReviewNotice("후기를 등록했어요. 상대방의 매너온도에 반영됩니다.");
+    } catch (error) {
+      setReviewError(getErrorMessage(error, "후기를 등록하지 못했어요."));
+    } finally {
+      setSubmittingReview(false);
     }
   }
 
@@ -296,6 +213,8 @@ export default function ChatLobbyClient({
     setMessagesError("");
     setTradeError("");
     setTradeNotice("");
+    setReviewError("");
+    setReviewNotice("");
   }
 
   return (
@@ -421,7 +340,11 @@ export default function ChatLobbyClient({
               </button>
             </form>
             {formError ? (
-              <p aria-live="polite" className="mt-3 text-xs text-rose-600" role="alert">
+              <p
+                aria-live="polite"
+                className="mt-3 text-xs text-rose-600"
+                role="alert"
+              >
                 {formError}
               </p>
             ) : null}
@@ -595,7 +518,10 @@ export default function ChatLobbyClient({
                     </div>
                   )}
                   {messagesError ? (
-                    <p aria-live="polite" className="text-center text-xs text-rose-600">
+                    <p
+                      aria-live="polite"
+                      className="text-center text-xs text-rose-600"
+                    >
                       {messagesError}
                     </p>
                   ) : null}
@@ -610,14 +536,16 @@ export default function ChatLobbyClient({
                         </p>
                         <p className="mt-1 text-xs leading-5 text-[#7b8579]">
                           {activeRoom.tradeCompletedAt
-                            ? "양쪽이 거래 완료를 확인했어요."
+                            ? "양쪽이 거래 완료를 확인했어요. 거래 상대에게 후기를 남길 수 있어요."
                             : "실제 거래가 끝난 뒤 구매자와 판매자가 각각 완료를 확인해 주세요."}
                         </p>
                       </div>
                       {!activeRoom.tradeCompletedAt ? (
                         <button
                           className="h-9 shrink-0 rounded-lg bg-[#3c7653] px-3 text-xs font-bold text-white transition hover:bg-[#28583d] disabled:cursor-not-allowed disabled:opacity-60"
-                          disabled={confirmingTrade || activeRoom.tradeConfirmedByMe}
+                          disabled={
+                            confirmingTrade || activeRoom.tradeConfirmedByMe
+                          }
                           onClick={() => void handleConfirmTrade()}
                           type="button"
                         >
@@ -637,22 +565,81 @@ export default function ChatLobbyClient({
                       <p className="mt-3 text-xs font-semibold text-[#3c7653]">
                         거래 인증 후기를 작성했어요.
                       </p>
-                    ) : null}
-                    {tradeNotice ? (
+                    ) : (
+                      <form
+                        className="mt-4 border-t border-[#f0f2ee] pt-4"
+                        onSubmit={handleSubmitReview}
+                      >
+                        <label className="block text-xs font-bold text-[#596653]">
+                          거래 만족도
+                        </label>
+                        <div className="mt-1 flex gap-1">
+                          {[1, 2, 3, 4, 5].map((rating) => (
+                            <button
+                              aria-label={`${rating}점`}
+                              aria-pressed={reviewRating === rating}
+                              className={`text-2xl ${
+                                reviewRating >= rating
+                                  ? "text-[#d6a84b]"
+                                  : "text-[#dfe4dc]"
+                              }`}
+                              key={rating}
+                              onClick={() => setReviewRating(rating)}
+                              type="button"
+                            >
+                              ★
+                            </button>
+                          ))}
+                          <span className="self-center text-xs text-[#8a9387]">
+                            {reviewRating}점
+                          </span>
+                        </div>
+                        <label className="sr-only" htmlFor="trade-review-text">
+                          거래 후기
+                        </label>
+                        <textarea
+                          className="mt-2 min-h-20 w-full resize-y rounded-lg border border-[#e2e8df] px-3 py-2 text-sm outline-none focus:border-[#78a27c]"
+                          id="trade-review-text"
+                          maxLength={1000}
+                          onChange={(event) =>
+                            setReviewText(event.target.value)
+                          }
+                          placeholder="거래 경험을 구체적으로 남겨주세요."
+                          required
+                          value={reviewText}
+                        />
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-[11px] text-[#8a9387]">
+                            {temperatureChange === 0
+                              ? "이 평점은 상대방 매너온도에 변화를 주지 않아요."
+                              : `이 평점은 상대방 매너온도 ${temperatureChange > 0 ? "+" : ""}${temperatureChange.toFixed(1)}°C에 반영돼요.`}{" "}
+                            (0~99°C)
+                          </p>
+                          <button
+                            className="h-9 rounded-lg bg-[#3c7653] px-4 text-xs font-bold text-white transition hover:bg-[#28583d] disabled:opacity-60"
+                            disabled={submittingReview || !reviewText.trim()}
+                            type="submit"
+                          >
+                            {submittingReview ? "등록 중..." : "후기 등록"}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                    {tradeNotice || reviewNotice ? (
                       <p
                         aria-live="polite"
                         className="mt-2 text-xs font-semibold text-[#3c7653]"
                       >
-                        {tradeNotice}
+                        {reviewNotice || tradeNotice}
                       </p>
                     ) : null}
-                    {tradeError ? (
+                    {tradeError || reviewError ? (
                       <p
                         aria-live="polite"
                         className="mt-2 text-xs text-rose-600"
                         role="alert"
                       >
-                        {tradeError}
+                        {reviewError || tradeError}
                       </p>
                     ) : null}
                   </section>
@@ -668,15 +655,17 @@ export default function ChatLobbyClient({
                   <textarea
                     className="max-h-32 min-h-11 flex-1 resize-y rounded-lg border border-[#e2e8df] px-3 py-2.5 text-sm leading-5 outline-none focus:border-[#78a27c]"
                     id="chat-message"
-                    maxLength={2000}
-                    onChange={(event) => setDraftMessage(event.target.value)}
+                    maxLength={CHAT_MAX_CHARACTERS * 2}
+                    onChange={(event) =>
+                      setDraftMessage(limitChatDraft(event.target.value))
+                    }
                     placeholder="메시지를 입력하세요"
                     required
                     value={draftMessage}
                   />
                   <button
                     className="h-11 shrink-0 rounded-lg bg-[#3c7653] px-4 text-sm font-bold text-white transition hover:bg-[#28583d] disabled:cursor-not-allowed disabled:opacity-60"
-                    disabled={sendingMessage || !draftMessage.trim()}
+                    disabled={sendingMessage || !isChatText(draftMessage)}
                     type="submit"
                   >
                     {sendingMessage ? "전송 중" : "전송"}
