@@ -14,6 +14,8 @@ type SiteheaderProps = {
 const navigationItems = [
   { label: "동네마켓", href: "/market" },
   { label: "채팅", href: "/chatlobby" },
+  { label: "거래 후기", href: "/review" },
+  { label: "후기 작성", href: "/review/new" },
   { label: "안전거래", href: "/safe-deal" },
 ];
 

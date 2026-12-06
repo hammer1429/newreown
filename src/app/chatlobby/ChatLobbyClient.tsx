@@ -63,12 +63,6 @@ export default function ChatLobbyClient({
   const [confirmingTrade, setConfirmingTrade] = useState(false);
   const [tradeError, setTradeError] = useState("");
   const [tradeNotice, setTradeNotice] = useState("");
-  const [reviewRating, setReviewRating] = useState(5);
-  const [reviewText, setReviewText] = useState("");
-  const [submittingReview, setSubmittingReview] = useState(false);
-  const [reviewError, setReviewError] = useState("");
-  const [reviewNotice, setReviewNotice] = useState("");
-  const temperatureChange = [0, -1, -0.5, 0, 0.5, 1][reviewRating];
 
   const totalUnread = rooms.reduce((sum, room) => sum + room.unreadCount, 0);
   const activeRoom = rooms.find((room) => room.id === activeRoomId);
@@ -292,43 +286,6 @@ export default function ChatLobbyClient({
     }
   }
 
-  async function handleSubmitReview(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!activeRoomId) {
-      return;
-    }
-
-    setSubmittingReview(true);
-    setReviewError("");
-    setReviewNotice("");
-    try {
-      const response = await fetch(
-        `/api/chat/${encodeURIComponent(activeRoomId)}/review`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ rating: reviewRating, text: reviewText }),
-        },
-      );
-      const data = (await response.json()) as { error?: string };
-      if (!response.ok) {
-        throw new Error(data.error ?? "후기를 등록하지 못했어요.");
-      }
-
-      setRooms((current) =>
-        current.map((room) =>
-          room.id === activeRoomId ? { ...room, reviewedByMe: true } : room,
-        ),
-      );
-      setReviewText("");
-      setReviewNotice("후기를 등록했어요. 상대방의 매너온도에 반영됩니다.");
-    } catch (error) {
-      setReviewError(getErrorMessage(error, "후기를 등록하지 못했어요."));
-    } finally {
-      setSubmittingReview(false);
-    }
-  }
-
   function selectRoom(room: ChatRoom) {
     if (room.id === activeRoomId) {
       return;
@@ -339,8 +296,6 @@ export default function ChatLobbyClient({
     setMessagesError("");
     setTradeError("");
     setTradeNotice("");
-    setReviewError("");
-    setReviewNotice("");
   }
 
   return (
@@ -655,7 +610,7 @@ export default function ChatLobbyClient({
                         </p>
                         <p className="mt-1 text-xs leading-5 text-[#7b8579]">
                           {activeRoom.tradeCompletedAt
-                            ? "양쪽이 거래 완료를 확인했어요. 거래 상대에게 후기를 남길 수 있어요."
+                            ? "양쪽이 거래 완료를 확인했어요."
                             : "실제 거래가 끝난 뒤 구매자와 판매자가 각각 완료를 확인해 주세요."}
                         </p>
                       </div>
@@ -680,74 +635,24 @@ export default function ChatLobbyClient({
                       </p>
                     ) : activeRoom.reviewedByMe ? (
                       <p className="mt-3 text-xs font-semibold text-[#3c7653]">
-                        후기를 작성했어요.
-                      </p>
-                    ) : (
-                      <form
-                        className="mt-4 border-t border-[#f0f2ee] pt-4"
-                        onSubmit={handleSubmitReview}
-                      >
-                        <label className="block text-xs font-bold text-[#596653]">
-                          거래 만족도
-                        </label>
-                        <div className="mt-1 flex gap-1">
-                          {[1, 2, 3, 4, 5].map((rating) => (
-                            <button
-                              aria-label={`${rating}점`}
-                              aria-pressed={reviewRating === rating}
-                              className={`text-2xl ${
-                                reviewRating >= rating
-                                  ? "text-[#d6a84b]"
-                                  : "text-[#dfe4dc]"
-                              }`}
-                              key={rating}
-                              onClick={() => setReviewRating(rating)}
-                              type="button"
-                            >
-                              ★
-                            </button>
-                          ))}
-                          <span className="self-center text-xs text-[#8a9387]">
-                            {reviewRating}점
-                          </span>
-                        </div>
-                        <label className="sr-only" htmlFor="trade-review-text">
-                          거래 후기
-                        </label>
-                        <textarea
-                          className="mt-2 min-h-20 w-full resize-y rounded-lg border border-[#e2e8df] px-3 py-2 text-sm outline-none focus:border-[#78a27c]"
-                          id="trade-review-text"
-                          maxLength={1000}
-                          onChange={(event) => setReviewText(event.target.value)}
-                          placeholder="거래 경험을 구체적으로 남겨주세요."
-                          required
-                          value={reviewText}
-                        />
-                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-[11px] text-[#8a9387]">
-                            {temperatureChange === 0
-                              ? "이 평점은 상대방 매너온도에 변화를 주지 않아요."
-                              : `이 평점은 상대방 매너온도 ${temperatureChange > 0 ? "+" : ""}${temperatureChange.toFixed(1)}°C에 반영돼요.`}{" "}
-                            (0~99°C)
-                          </p>
-                          <button
-                            className="h-9 rounded-lg bg-[#3c7653] px-4 text-xs font-bold text-white transition hover:bg-[#28583d] disabled:opacity-60"
-                            disabled={submittingReview || !reviewText.trim()}
-                            type="submit"
-                          >
-                            {submittingReview ? "등록 중..." : "후기 등록"}
-                          </button>
-                        </div>
-                      </form>
-                    )}
-                    {tradeNotice || reviewNotice ? (
-                      <p aria-live="polite" className="mt-2 text-xs font-semibold text-[#3c7653]">
-                        {reviewNotice || tradeNotice}
+                        거래 인증 후기를 작성했어요.
                       </p>
                     ) : null}
-                    {tradeError || reviewError ? (
-                      <p aria-live="polite" className="mt-2 text-xs text-rose-600" role="alert">
-                        {reviewError || tradeError}
+                    {tradeNotice ? (
+                      <p
+                        aria-live="polite"
+                        className="mt-2 text-xs font-semibold text-[#3c7653]"
+                      >
+                        {tradeNotice}
+                      </p>
+                    ) : null}
+                    {tradeError ? (
+                      <p
+                        aria-live="polite"
+                        className="mt-2 text-xs text-rose-600"
+                        role="alert"
+                      >
+                        {tradeError}
                       </p>
                     ) : null}
                   </section>

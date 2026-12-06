@@ -47,7 +47,7 @@ async function AdminReviewContent() {
           <div>
             <h1 className="text-3xl font-extrabold tracking-tight">후기 관리</h1>
             <p className="mt-2 text-sm text-[#738071]">
-              부적절한 후기를 삭제할 수 있습니다. 삭제한 후기의 매너온도 반영은 취소됩니다.
+              부적절한 후기를 삭제할 수 있습니다. 자유 작성 후기는 거래 인증이 되지 않습니다.
             </p>
           </div>
           <p className="text-sm font-semibold text-[#738071]">
@@ -75,6 +75,9 @@ async function AdminReviewContent() {
                       {review.rating}점 · 거래 상품 {review.productTitle}
                       {review.location ? ` · ${review.location}` : ""}
                     </p>
+                    <p className="mt-1 text-xs font-semibold text-[#738071]">
+                      {review.isTradeVerified ? "거래 인증" : "자유 작성"}
+                    </p>
                   </div>
                   <time
                     className="text-xs text-[#8a9387]"
@@ -89,6 +92,7 @@ async function AdminReviewContent() {
                 <div className="mt-4 flex justify-end">
                   <ReviewAdminActions
                     recipientName={review.recipientName}
+                    isTradeVerified={review.isTradeVerified}
                     reviewId={review.id}
                     reviewerName={review.reviewerName}
                   />

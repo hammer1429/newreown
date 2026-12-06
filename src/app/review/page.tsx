@@ -5,36 +5,30 @@ import { useEffect, useMemo, useState } from "react";
 
 type Review = {
   id: string;
-  name: string;
+  reviewerName: string;
+  recipientName: string;
   rating: number;
-  date: string;
+  productTitle: string;
   location: string;
-  product: string;
   text: string;
+  createdAt: string;
+  isTradeVerified: boolean;
 };
 
-type MannerProfile = {
-  temperature: number;
-  reviewCount: number;
-  averageRating: number | null;
+type ReviewsResponse = {
+  error?: string;
+  reviews?: Review[];
 };
 
-type ReviewResponse = {
-  name: string;
-  profile: MannerProfile;
-  received: Review[];
-  written: Review[];
-};
-
-function Stars({ rating, size = "text-sm" }: { rating: number; size?: string }) {
+function Stars({ rating }: { rating: number }) {
   return (
     <span
       aria-label={`${rating}점`}
-      className={`tracking-[0.08em] text-[#d6a84b] ${size}`}
+      className="tracking-[0.08em] text-[#d6a84b]"
     >
-      {"★★★★★".split("").map((star, index) => (
+      {Array.from({ length: 5 }, (_, index) => (
         <span className={index >= rating ? "text-[#dfe4dc]" : ""} key={index}>
-          {star}
+          ★
         </span>
       ))}
     </span>
@@ -42,32 +36,39 @@ function Stars({ rating, size = "text-sm" }: { rating: number; size?: string }) 
 }
 
 function formatReviewDate(value: string): string {
-  return new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium" }).format(
-    new Date(value),
-  );
+  return new Intl.DateTimeFormat("ko-KR", {
+    dateStyle: "medium",
+    timeZone: "Asia/Seoul",
+  }).format(new Date(value));
 }
 
 export default function ReviewPage() {
-  const [activeTab, setActiveTab] = useState<"received" | "written">("received");
-  const [activeFilter, setActiveFilter] = useState("전체");
-  const [data, setData] = useState<ReviewResponse | null>(null);
+  const [reviews, setReviews] = useState<Review[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+  const [ratingFilter, setRatingFilter] = useState("all");
+  const [sortOrder, setSortOrder] = useState("recent");
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let active = true;
 
     async function loadReviews() {
       try {
-        const response = await fetch("/api/reviews", { cache: "no-store" });
-        const result = (await response.json()) as ReviewResponse & {
-          error?: string;
-        };
+        const response = await fetch("/api/reviews/public", {
+          cache: "no-store",
+        });
+        const result = (await response.json()) as ReviewsResponse;
         if (!response.ok) {
-          throw new Error(result.error ?? "후기를 불러오지 못했어요.");
+          throw new Error(result.error ?? "후기 내역을 불러오지 못했어요.");
         }
+        if (!Array.isArray(result.reviews)) {
+          throw new Error("후기 내역 응답을 확인할 수 없어요.");
+        }
+
         if (active) {
-          setData(result);
+          setReviews(result.reviews);
           setError("");
         }
       } catch (loadError) {
@@ -75,7 +76,7 @@ export default function ReviewPage() {
           setError(
             loadError instanceof Error
               ? loadError.message
-              : "후기를 불러오지 못했어요.",
+              : "후기 내역을 불러오지 못했어요.",
           );
         }
       } finally {
@@ -89,34 +90,39 @@ export default function ReviewPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [reloadKey]);
 
-  const sourceReviews = useMemo(
-    () => (activeTab === "received" ? data?.received ?? [] : data?.written ?? []),
-    [activeTab, data],
-  );
   const visibleReviews = useMemo(() => {
-    if (activeFilter === "높은 평점") {
-      return [...sourceReviews].sort((a, b) => b.rating - a.rating);
-    }
-    if (activeFilter === "최신순") {
-      return [...sourceReviews].sort(
-        (a, b) => b.date.localeCompare(a.date),
-      );
-    }
-    return sourceReviews;
-  }, [activeFilter, sourceReviews]);
+    const keyword = search.trim().toLocaleLowerCase("ko-KR");
+    const filtered = reviews.filter((review) => {
+      const matchesRating =
+        ratingFilter === "all" || review.rating === Number(ratingFilter);
+      const searchText = [
+        review.reviewerName,
+        review.recipientName,
+        review.productTitle,
+        review.location,
+        review.text,
+      ]
+        .join(" ")
+        .toLocaleLowerCase("ko-KR");
+      return matchesRating && (!keyword || searchText.includes(keyword));
+    });
 
-  const ratingRows = [5, 4, 3, 2, 1].map((rating) => {
-    const count = data?.received.filter((review) => review.rating === rating).length ?? 0;
-    const total = data?.received.length ?? 0;
-    return {
-      rating,
-      count,
-      percent: total > 0 ? Math.round((count / total) * 100) : 0,
-    };
-  });
-  const initial = Array.from(data?.name || "이")[0] ?? "이";
+    return filtered.sort((a, b) =>
+      sortOrder === "rating"
+        ? b.rating - a.rating || b.createdAt.localeCompare(a.createdAt)
+        : b.createdAt.localeCompare(a.createdAt),
+    );
+  }, [ratingFilter, reviews, search, sortOrder]);
+
+  const averageRating =
+    reviews.length > 0
+      ? (
+          reviews.reduce((total, review) => total + review.rating, 0) /
+          reviews.length
+        ).toFixed(1)
+      : null;
 
   return (
     <div className="min-h-screen bg-[#f8f9f6] text-[#263229]">
@@ -133,7 +139,10 @@ export default function ReviewPage() {
             reown
           </Link>
           <nav className="flex items-center gap-4 text-sm font-semibold text-[#647064]">
-            <Link className="hidden transition hover:text-[#315d3d] sm:inline" href="/market">
+            <Link
+              className="hidden transition hover:text-[#315d3d] sm:inline"
+              href="/market"
+            >
               동네마켓
             </Link>
             <Link className="text-[#315d3d]" href="/review">
@@ -159,172 +168,182 @@ export default function ReviewPage() {
               거래 후기
             </h1>
             <p className="mt-2 text-sm text-[#738071]">
-              서로의 거래 경험을 나누고 더 믿음직한 이웃이 되어요.
+              이웃들이 직접 작성한 후기를 확인해 보세요.
             </p>
           </div>
           <Link
             className="inline-flex h-11 items-center gap-2 rounded-lg bg-[#3c7653] px-5 text-sm font-bold text-white transition hover:bg-[#28583d]"
-            href="/chatlobby"
+            href="/review/new"
           >
-            채팅에서 후기 작성
+            후기 작성
           </Link>
         </section>
 
-        {error ? (
-          <div className="mb-5 rounded-xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-            <p>{error}</p>
-            {error.includes("로그인") ? (
-              <Link className="mt-2 inline-block font-bold underline" href="/login?callbackUrl=%2Freview">
-                로그인하기
-              </Link>
-            ) : null}
+        <section
+          aria-label="후기 요약"
+          className="mb-6 grid gap-3 sm:grid-cols-2"
+        >
+          <div className="rounded-2xl border border-[#e7ece5] bg-white p-5 shadow-sm">
+            <p className="text-xs font-semibold text-[#82947d]">공개 후기</p>
+            <p className="mt-1 text-2xl font-extrabold text-[#3c7653]">
+              {loading ? "—" : reviews.length}
+              <span className="ml-1 text-sm font-semibold">건</span>
+            </p>
           </div>
-        ) : null}
+          <div className="rounded-2xl border border-[#e7ece5] bg-white p-5 shadow-sm">
+            <p className="text-xs font-semibold text-[#82947d]">평균 별점</p>
+            <p className="mt-1 text-2xl font-extrabold text-[#3c7653]">
+              {averageRating ?? "—"}
+              {averageRating ? (
+                <span className="ml-1 text-sm font-semibold">/ 5</span>
+              ) : null}
+            </p>
+          </div>
+        </section>
 
-        <div className="grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
-          <aside>
-            <div className="rounded-2xl border border-[#e7ece5] bg-white p-5 shadow-sm">
-              <div className="text-center">
-                <div className="mx-auto grid size-16 place-items-center rounded-2xl bg-[#eff4ed] text-xl font-extrabold text-[#3c7653]">
-                  {initial}
-                </div>
-                <h2 className="mt-3 font-bold">{data?.name || "내 프로필"}</h2>
-                <p className="mt-1 text-xs text-[#929b90]">내 거래 후기</p>
-              </div>
-              <div className="mt-5 border-t border-[#edf0eb] pt-5 text-center">
-                <p className="text-xs font-bold text-[#82947d]">매너온도</p>
-                <p className="mt-1 text-4xl font-extrabold tracking-tight text-[#3c7653]">
-                  {data?.profile.temperature.toFixed(1) ?? "36.5"}°C
-                </p>
-                <p className="mt-2 text-xs text-[#9aa198]">
-                  받은 후기 {data?.profile.reviewCount ?? 0}개
-                </p>
-                <div className="mt-2">
-                  {data?.profile.averageRating ? (
-                    <Stars rating={Math.round(data.profile.averageRating)} />
-                  ) : (
-                    <span className="text-xs text-[#9aa198]">아직 받은 후기가 없어요</span>
-                  )}
-                </div>
-              </div>
-              <div className="mt-5 grid gap-2">
-                {ratingRows.map((row) => (
-                  <div
-                    className="grid grid-cols-[32px_1fr_22px] items-center gap-2 text-[11px]"
-                    key={row.rating}
-                  >
-                    <span className="text-[#7c8679]">{row.rating}점</span>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-[#edf1eb]">
-                      <div
-                        className="h-full rounded-full bg-[#d6a84b]"
-                        style={{ width: `${row.percent}%` }}
-                      />
-                    </div>
-                    <span className="text-right text-[#a0a69d]">{row.count}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </aside>
-
-          <section className="min-w-0">
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[#e5eae2]">
-              <div className="flex gap-6">
-                <button
-                  aria-selected={activeTab === "received"}
-                  className={`border-b-2 pb-3 text-sm font-bold ${activeTab === "received" ? "border-[#3c7653] text-[#315d3d]" : "border-transparent text-[#929b90]"}`}
-                  onClick={() => setActiveTab("received")}
-                  role="tab"
-                  type="button"
-                >
-                  받은 후기 <span className="ml-1 text-xs">{data?.received.length ?? 0}</span>
-                </button>
-                <button
-                  aria-selected={activeTab === "written"}
-                  className={`border-b-2 pb-3 text-sm font-bold ${activeTab === "written" ? "border-[#3c7653] text-[#315d3d]" : "border-transparent text-[#929b90]"}`}
-                  onClick={() => setActiveTab("written")}
-                  role="tab"
-                  type="button"
-                >
-                  작성한 후기 <span className="ml-1 text-xs">{data?.written.length ?? 0}</span>
-                </button>
-              </div>
-              <label className="mb-2 flex items-center gap-1 text-xs text-[#7d877a]">
-                <span className="sr-only">후기 정렬</span>
-                <select
-                  className="rounded-md bg-transparent py-1 pr-1 outline-none"
-                  onChange={(event) => setActiveFilter(event.target.value)}
-                  value={activeFilter}
-                >
-                  <option>전체</option>
-                  <option>최신순</option>
-                  <option>높은 평점</option>
-                </select>
-              </label>
-            </div>
-
-            {loading ? (
-              <p className="rounded-2xl border border-[#e7ece5] bg-white px-5 py-12 text-center text-sm text-[#8a9387]">
-                후기를 불러오는 중이에요...
+        <section className="rounded-3xl border border-[#e7ece5] bg-white p-5 shadow-[0_14px_40px_rgba(63,95,71,0.05)] sm:p-8">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[#edf0eb] pb-4">
+            <div>
+              <h2 className="font-bold text-[#465044]">전체 후기 내역</h2>
+              <p className="mt-1 text-xs text-[#9aa198]">
+                최근 등록된 후기 최대 300개를 보여줍니다.
               </p>
-            ) : visibleReviews.length ? (
-              <div className="grid gap-3">
-                {visibleReviews.map((review) => {
-                  const avatar = Array.from(review.name)[0] ?? "이";
-                  return (
-                    <article
-                      className="rounded-2xl border border-[#e7ece5] bg-white p-5 transition hover:border-[#d6e1d3] sm:p-6"
-                      key={review.id}
-                    >
-                      <div className="flex items-start gap-3">
-                        <div className="grid size-11 shrink-0 place-items-center rounded-full bg-[#edf3e9] text-sm font-extrabold text-[#57765a]">
-                          {avatar}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <h3 className="text-sm font-bold">{review.name}</h3>
-                              {review.location ? (
-                                <span className="text-xs text-[#a0a69d]">
-                                  {review.location}
-                                </span>
-                              ) : null}
-                            </div>
-                            <time className="text-xs text-[#a0a69d]">
-                              {formatReviewDate(review.date)}
-                            </time>
-                          </div>
-                          <div className="mt-1 flex items-center gap-2">
-                            <Stars rating={review.rating} />
-                            <span className="text-xs font-semibold text-[#d09b3f]">
-                              {review.rating}.0
-                            </span>
-                          </div>
-                          <p className="mt-4 whitespace-pre-wrap text-sm leading-7 text-[#667164]">
-                            {review.text}
-                          </p>
-                          <div className="mt-4 border-t border-[#f0f2ee] pt-3">
-                            <span className="rounded-md bg-[#f4f6f2] px-2.5 py-1 text-[11px] font-semibold text-[#7b8678]">
-                              거래 상품 · {review.product}
-                            </span>
-                          </div>
+            </div>
+            <span className="text-xs font-semibold text-[#8a9387]">
+              {loading ? "불러오는 중..." : `${visibleReviews.length}건 표시`}
+            </span>
+          </div>
+
+          <div className="mb-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px_150px]">
+            <label className="flex h-11 items-center gap-2 rounded-lg border border-[#e2e8df] bg-[#fbfcfa] px-3 text-[#7b8579] focus-within:border-[#78a27c]">
+              <span aria-hidden="true">⌕</span>
+              <span className="sr-only">후기 검색</span>
+              <input
+                className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[#9aa198]"
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="이름, 상품 또는 후기 내용 검색"
+                type="search"
+                value={search}
+              />
+            </label>
+            <label className="flex h-11 items-center rounded-lg border border-[#e2e8df] bg-[#fbfcfa] px-3 text-xs text-[#7b8579]">
+              <span className="sr-only">별점 필터</span>
+              <select
+                className="w-full bg-transparent outline-none"
+                onChange={(event) => setRatingFilter(event.target.value)}
+                value={ratingFilter}
+              >
+                <option value="all">모든 별점</option>
+                {[5, 4, 3, 2, 1].map((rating) => (
+                  <option key={rating} value={rating}>
+                    {rating}점 후기
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex h-11 items-center rounded-lg border border-[#e2e8df] bg-[#fbfcfa] px-3 text-xs text-[#7b8579]">
+              <span className="sr-only">정렬 기준</span>
+              <select
+                className="w-full bg-transparent outline-none"
+                onChange={(event) => setSortOrder(event.target.value)}
+                value={sortOrder}
+              >
+                <option value="recent">최신순</option>
+                <option value="rating">높은 평점순</option>
+              </select>
+            </label>
+          </div>
+
+          {error ? (
+            <div
+              aria-live="assertive"
+              className="rounded-xl border border-rose-100 bg-rose-50 p-5 text-center text-sm text-rose-700"
+              role="alert"
+            >
+              <p>{error}</p>
+              <button
+                className="mt-3 font-bold underline"
+                onClick={() => {
+                  setLoading(true);
+                  setReloadKey((current) => current + 1);
+                }}
+                type="button"
+              >
+                다시 불러오기
+              </button>
+            </div>
+          ) : loading ? (
+            <div aria-busy="true" className="grid gap-3">
+              {[1, 2, 3].map((item) => (
+                <div
+                  className="h-40 animate-pulse rounded-2xl border border-[#edf1eb] bg-[#fbfcfa]"
+                  key={item}
+                />
+              ))}
+            </div>
+          ) : visibleReviews.length > 0 ? (
+            <ul className="grid gap-3">
+              {visibleReviews.map((review) => (
+                <li
+                  className="rounded-2xl border border-[#edf1eb] bg-[#fbfcfa] p-5 transition hover:border-[#d6e3d4] hover:bg-white sm:p-6"
+                  key={review.id}
+                >
+                  <article>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-bold text-[#344236]">
+                          {review.reviewerName}
+                          <span className="mx-2 text-[#a0a69d]">→</span>
+                          {review.recipientName}
+                        </p>
+                        <div className="mt-2 flex items-center gap-2">
+                          <Stars rating={review.rating} />
+                          <span className="text-xs font-semibold text-[#d09b3f]">
+                            {review.rating}.0
+                          </span>
+                          <span className="rounded-md bg-[#f1f5ee] px-2 py-1 text-[10px] font-semibold text-[#7b8678]">
+                            {review.isTradeVerified ? "거래 인증" : "자유 작성"}
+                          </span>
                         </div>
                       </div>
-                    </article>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="flex min-h-72 flex-col items-center justify-center rounded-2xl border border-dashed border-[#dce4d9] bg-white px-6 text-center">
-                <span aria-hidden="true" className="mb-3 text-4xl">♡</span>
-                <strong className="text-sm">아직 표시할 후기가 없어요</strong>
-                <p className="mt-2 text-xs text-[#939b91]">
-                  거래가 끝나면 채팅방에서 서로의 후기를 남길 수 있어요.
-                </p>
-              </div>
-            )}
-          </section>
-        </div>
+                      <time
+                        className="text-xs font-medium text-[#a0a69d]"
+                        dateTime={review.createdAt}
+                      >
+                        {formatReviewDate(review.createdAt)}
+                      </time>
+                    </div>
+                    <p className="mt-4 whitespace-pre-wrap break-words text-sm leading-7 text-[#667164]">
+                      {review.text}
+                    </p>
+                    <div className="mt-4 border-t border-[#f0f2ee] pt-3">
+                      <span className="rounded-md bg-[#f1f5ee] px-2.5 py-1 text-[11px] font-semibold text-[#7b8678]">
+                        거래 상품 · {review.productTitle}
+                        {review.location ? ` · ${review.location}` : ""}
+                      </span>
+                    </div>
+                  </article>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="flex min-h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-[#dce4d9] bg-[#fbfcfa] px-6 text-center">
+              <span aria-hidden="true" className="mb-3 text-4xl">
+                ♡
+              </span>
+              <strong className="text-sm">
+                {reviews.length === 0
+                  ? "아직 등록된 후기가 없어요."
+                  : "검색 조건에 맞는 후기가 없어요."}
+              </strong>
+              <p className="mt-2 text-xs text-[#939b91]">
+                {reviews.length === 0
+                  ? "첫 번째 후기를 작성해 이웃들과 경험을 나눠 보세요."
+                  : "검색어나 별점 필터를 바꿔 다시 확인해 주세요."}
+              </p>
+            </div>
+          )}
+        </section>
       </main>
 
       <footer className="border-t border-[#e9ede7] bg-white px-5 py-6 text-xs text-[#9aa097] sm:px-8">

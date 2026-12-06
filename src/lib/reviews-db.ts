@@ -1,23 +1,29 @@
 import "server-only";
 
-import { MongoServerError, ObjectId, type WithId } from "mongodb";
+import {
+  MongoServerError,
+  ObjectId,
+  type Collection,
+  type WithId,
+} from "mongodb";
 import { connection } from "next/server";
 import { connectToDatabase } from "./dbconnect";
 
 const BASE_TEMPERATURE = 36.5;
 
 type ReviewDocument = {
-  roomId: ObjectId;
-  productId: ObjectId;
+  roomId?: ObjectId;
+  productId?: ObjectId;
   reviewerId: string;
   reviewerName: string;
-  recipientId: string;
+  recipientId?: string;
   recipientName: string;
   productTitle: string;
   location: string;
   rating: number;
   text: string;
-  temperatureDelta: number;
+  temperatureDelta?: number;
+  isTradeVerified?: boolean;
   createdAt: Date;
 };
 
@@ -46,7 +52,7 @@ export type UserReview = {
   text: string;
 };
 
-export type AdminReview = {
+export type PublicReview = {
   id: string;
   reviewerName: string;
   recipientName: string;
@@ -55,7 +61,36 @@ export type AdminReview = {
   location: string;
   text: string;
   createdAt: string;
+  isTradeVerified: boolean;
 };
+
+export type AdminReview = PublicReview;
+
+async function ensureTradeReviewIndex(
+  reviews: Collection<ReviewDocument>,
+): Promise<void> {
+  const indexName = "one_review_per_trade_and_reviewer";
+  const indexes = await reviews.indexes();
+  const existingIndex = indexes.find((index) => index.name === indexName);
+  if (existingIndex && !existingIndex.partialFilterExpression) {
+    try {
+      await reviews.dropIndex(indexName);
+    } catch (error) {
+      if (!(error instanceof MongoServerError) || error.code !== 27) {
+        throw error;
+      }
+    }
+  }
+
+  await reviews.createIndex(
+    { roomId: 1, reviewerId: 1 },
+    {
+      unique: true,
+      name: indexName,
+      partialFilterExpression: { roomId: { $type: "objectId" } },
+    },
+  );
+}
 
 function temperatureDelta(rating: number): number {
   switch (rating) {
@@ -145,7 +180,7 @@ export async function listUserReviews(userId: string): Promise<{
   };
 }
 
-export async function listAdminReviews(): Promise<AdminReview[]> {
+async function listRecentReviews(): Promise<PublicReview[]> {
   await connection();
   const { db } = await connectToDatabase();
   const reviews = db.collection<ReviewDocument>("reviews");
@@ -168,7 +203,16 @@ export async function listAdminReviews(): Promise<AdminReview[]> {
     location: review.location,
     text: review.text,
     createdAt: review.createdAt.toISOString(),
+    isTradeVerified: review.isTradeVerified !== false,
   }));
+}
+
+export async function listAdminReviews(): Promise<AdminReview[]> {
+  return listRecentReviews();
+}
+
+export async function listPublicReviews(): Promise<PublicReview[]> {
+  return listRecentReviews();
 }
 
 export type DeleteAdminReviewError = "invalid-id" | "not-found";
@@ -194,10 +238,12 @@ export async function deleteAdminReview(
     return { error: "not-found" };
   }
 
-  await db.collection<ReviewRoomDocument>("chat_rooms").updateOne(
-    { _id: review.roomId },
-    { $pull: { reviewedBy: review.reviewerId } },
-  );
+  if (review.roomId) {
+    await db.collection<ReviewRoomDocument>("chat_rooms").updateOne(
+      { _id: review.roomId },
+      { $pull: { reviewedBy: review.reviewerId } },
+    );
+  }
 
   return { success: true };
 }
@@ -252,10 +298,7 @@ export async function submitTradeReview(input: {
 
   const reviews = db.collection<ReviewDocument>("reviews");
   await Promise.all([
-    reviews.createIndex(
-      { roomId: 1, reviewerId: 1 },
-      { unique: true, name: "one_review_per_trade_and_reviewer" },
-    ),
+    ensureTradeReviewIndex(reviews),
     reviews.createIndex(
       { recipientId: 1, createdAt: -1 },
       { name: "recipient_reviews_created_at_desc" },
@@ -274,6 +317,7 @@ export async function submitTradeReview(input: {
     rating: input.rating,
     text: input.text,
     temperatureDelta: temperatureDelta(input.rating),
+    isTradeVerified: true,
     createdAt: new Date(),
   };
 
@@ -299,4 +343,36 @@ export async function submitTradeReview(input: {
     success: true,
     mannerProfile: await getMannerProfile(recipient.userId),
   };
+}
+
+export async function submitIndependentReview(input: {
+  reviewerId: string;
+  reviewerName: string;
+  recipientName: string;
+  productTitle: string;
+  rating: number;
+  text: string;
+}): Promise<void> {
+  await connection();
+  const { db } = await connectToDatabase();
+  const reviews = db.collection<ReviewDocument>("reviews");
+  await Promise.all([
+    ensureTradeReviewIndex(reviews),
+    reviews.createIndex(
+      { reviewerId: 1, createdAt: -1 },
+      { name: "reviewer_reviews_created_at_desc" },
+    ),
+  ]);
+
+  await reviews.insertOne({
+    reviewerId: input.reviewerId,
+    reviewerName: input.reviewerName,
+    recipientName: input.recipientName,
+    productTitle: input.productTitle,
+    location: "",
+    rating: input.rating,
+    text: input.text,
+    isTradeVerified: false,
+    createdAt: new Date(),
+  });
 }

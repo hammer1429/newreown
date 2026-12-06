@@ -7,10 +7,12 @@ export default function ReviewAdminActions({
   reviewId,
   reviewerName,
   recipientName,
+  isTradeVerified,
 }: {
   reviewId: string;
   reviewerName: string;
   recipientName: string;
+  isTradeVerified: boolean;
 }) {
   const router = useRouter();
   const [deleting, setDeleting] = useState(false);
@@ -20,7 +22,7 @@ export default function ReviewAdminActions({
     if (
       deleting ||
       !window.confirm(
-        `${reviewerName}님이 ${recipientName}님에게 작성한 후기를 삭제할까요? 삭제 후 매너온도가 다시 계산됩니다.`,
+        `${reviewerName}님이 ${recipientName}님에게 작성한 ${isTradeVerified ? "거래 인증" : "자유 작성"} 후기를 삭제할까요?${isTradeVerified ? " 삭제 후 매너온도가 다시 계산됩니다." : ""}`,
       )
     ) {
       return;
